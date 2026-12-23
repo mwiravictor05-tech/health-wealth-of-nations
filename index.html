@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Health and Wealth of Nations</title>
+<meta name="claude:search" content="An interactive animated bubble chart of global development, 1952 to 2007. Each bubble is a country, positioned by income per person and life expectancy, sized by population and colored by continent. Press play to watch nations grow richer and healthier over time. A recreation of Hans Rosling's famous Gapminder visualization, built with D3." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;1,9..144,500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<style>
+  /* Layout: full-height cinematic stage — header, chart canvas with year watermark, control bar. Committed dark theme. */
+  :root {
+    --bg: #0a0e1a;
+    --bg-panel: #121829;
+    --bg-elev: #1a2238;
+    --ink: #eef1f8;
+    --ink-muted: #8b94ac;
+    --ink-faint: #525c75;
+    --accent: #5aa9ff;
+    --line: #232c44;
+    --asia: #ff6b6b;
+    --europe: #ffd93d;
+    --africa: #4dd0e1;
+    --americas: #51cf66;
+    --oceania: #b197fc;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  header {
+    padding: 18px 28px 10px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--line);
+  }
+  .title-wrap h1 {
+    font-family: "Fraunces", serif;
+    font-weight: 600;
+    font-size: clamp(1.5rem, 3.2vw, 2.4rem);
+    line-height: 1.05;
+    margin: 0;
+    text-wrap: balance;
+    letter-spacing: -0.01em;
+  }
+  .title-wrap p {
+    margin: 4px 0 0;
+    color: var(--ink-muted);
+    font-size: 0.9rem;
+    max-width: 60ch;
+  }
+  .source-note {
+    color: var(--ink-faint);
+    font-size: 0.72rem;
+    text-align: right;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  .source-note a { color: var(--ink-muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+  .source-note a:hover { color: var(--accent); }
+
+  .stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0 10px;
+  }
+  #chart { width: 100%; height: 100%; display: block; }
+
+  .year-watermark {
+    font-family: "Fraunces", serif;
+    font-weight: 600;
+    fill: var(--ink);
+    opacity: 0.06;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    dominant-baseline: middle;
+    text-anchor: middle;
+  }
+
+  .axis path, .axis line { stroke: var(--line); shape-rendering: crispEdges; }
+  .axis text { fill: var(--ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .grid line { stroke: var(--line); stroke-opacity: 0.45; }
+  .grid path { stroke: none; }
+  .axis-label { fill: var(--ink-faint); font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; }
+
+  .bubble { stroke: rgba(10,14,26,0.65); stroke-width: 1; cursor: pointer; }
+  .bubble.dim { opacity: 0.12 !important; }
+  .trail { fill: none; stroke-width: 1.5; opacity: 0.55; pointer-events: none; }
+
+  /* control bar */
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 12px 28px 16px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-panel);
+    flex-wrap: wrap;
+  }
+  .play-btn {
+    flex: none;
+    width: 46px; height: 46px;
+    border-radius: 50%;
+    border: none;
+    background: var(--accent);
+    color: #05070f;
+    cursor: pointer;
+    display: grid; place-items: center;
+    transition: transform 0.12s ease, background 0.12s ease;
+  }
+  .play-btn:hover { transform: scale(1.06); }
+  .play-btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .play-btn svg { width: 20px; height: 20px; }
+
+  .slider-wrap { flex: 1 1 320px; display: flex; align-items: center; gap: 14px; min-width: 240px; }
+  .year-readout {
+    font-family: "Fraunces", serif;
+    font-size: 1.5rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    min-width: 3.2ch;
+    text-align: right;
+  }
+  input[type="range"] {
+    flex: 1;
+    -webkit-appearance: none; appearance: none;
+    height: 4px; border-radius: 4px;
+    background: var(--bg-elev);
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--ink); border: 3px solid var(--accent);
+    margin-top: 0;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--ink); border: 3px solid var(--accent);
+  }
+  input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+  .search-wrap { flex: none; display: flex; align-items: center; gap: 8px; }
+  .search-wrap input[type="search"] {
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    padding: 9px 12px;
+    border-radius: 8px;
+    font: inherit;
+    font-size: 0.85rem;
+    width: 180px;
+  }
+  .search-wrap input::placeholder { color: var(--ink-faint); }
+  .search-wrap input:focus-visible { outline: none; border-color: var(--accent); }
+
+  .speed-wrap { flex: none; display: flex; align-items: center; gap: 8px; color: var(--ink-muted); font-size: 0.8rem; }
+  .speed-wrap select {
+    background: var(--bg-elev); border: 1px solid var(--line); color: var(--ink);
+    border-radius: 8px; padding: 7px 8px; font: inherit; font-size: 0.8rem;
+  }
+
+  /* legend */
+  .legend { display: flex; gap: 6px; flex-wrap: wrap; }
+  .legend button {
+    display: inline-flex; align-items: center; gap: 7px;
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    padding: 6px 12px; border-radius: 999px;
+    font: inherit; font-size: 0.78rem; cursor: pointer;
+    transition: opacity 0.15s ease;
+  }
+  .legend button.off { opacity: 0.38; }
+  .legend .dot { width: 10px; height: 10px; border-radius: 50%; }
+
+  /* tooltip */
+  .tooltip {
+    position: fixed;
+    pointer-events: none;
+    background: var(--bg-elev);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 11px 13px;
+    font-size: 0.82rem;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+    opacity: 0;
+    transition: opacity 0.1s ease;
+    z-index: 20;
+    min-width: 170px;
+  }
+  .tooltip h3 { margin: 0 0 7px; font-family: "Fraunces", serif; font-size: 1rem; font-weight: 600; }
+  .tooltip .row { display: flex; justify-content: space-between; gap: 14px; color: var(--ink-muted); line-height: 1.6; }
+  .tooltip .row span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .tooltip .cont { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; }
+
+  .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-muted); }
+
+  @media (max-width: 640px) {
+    header { padding: 14px 16px 8px; }
+    .source-note { display: none; }
+    .controls { padding: 10px 16px; gap: 12px; }
+    .search-wrap input[type="search"] { width: 130px; }
+    .speed-wrap { display: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .play-btn { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="title-wrap">
+      <h1>The Health and Wealth of Nations</h1>
+      <p>Two centuries of progress in one chart. Each bubble is a country &mdash; richer to the right, longer-lived toward the top. Press play and watch the world move.</p>
+    </div>
+    <div class="source-note">
+      Data: <a href="https://www.gapminder.org/data/" target="_blank" rel="noopener">Gapminder</a> / World Bank<br />
+      142 countries &middot; 1952&ndash;2007
+    </div>
+  </header>
+
+  <div class="stage">
+    <svg id="chart" role="img" aria-label="Animated bubble chart of life expectancy versus income per person by country"></svg>
+    <div class="loading" id="loading">Loading data&hellip;</div>
+  </div>
+
+  <div class="controls">
+    <button class="play-btn" id="play" aria-label="Play animation">
+      <svg id="play-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+    </button>
+    <div class="slider-wrap">
+      <input type="range" id="year-slider" min="0" max="11" value="0" step="1" aria-label="Year" />
+      <div class="year-readout" id="year-readout">1952</div>
+    </div>
+    <div class="legend" id="legend" aria-label="Filter by continent"></div>
+    <div class="search-wrap">
+      <input type="search" id="search" placeholder="Highlight a country&hellip;" list="country-list" aria-label="Highlight a country" />
+      <datalist id="country-list"></datalist>
+    </div>
+    <div class="speed-wrap">
+      <label for="speed">Speed</label>
+      <select id="speed">
+        <option value="700">Slow</option>
+        <option value="420" selected>Normal</option>
+        <option value="220">Fast</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="tooltip" id="tooltip" role="tooltip"></div>
+
+<script>
+(function () {
+  "use strict";
+
+  const COLORS = {
+    Asia: "#ff6b6b",
+    Europe: "#ffd93d",
+    Africa: "#4dd0e1",
+    Americas: "#51cf66",
+    Oceania: "#b197fc"
+  };
+  const CONTINENTS = ["Africa", "Americas", "Asia", "Europe", "Oceania"];
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const svg = d3.select("#chart");
+  const tooltip = d3.select("#tooltip");
+  const playBtn = document.getElementById("play");
+  const playIcon = document.getElementById("play-icon");
+  const slider = document.getElementById("year-slider");
+  const yearReadout = document.getElementById("year-readout");
+  const searchInput = document.getElementById("search");
+  const speedSel = document.getElementById("speed");
+  const legendEl = document.getElementById("legend");
+
+  const margin = { top: 24, right: 34, bottom: 56, left: 64 };
+  const x = d3.scaleLog();
+  const y = d3.scaleLinear();
+  const r = d3.scaleSqrt();
+
+  let data, years, byYear, maxPop;
+  let yearIdx = 0;
+  let playing = false;
+  let timer = null;
+  const hiddenContinents = new Set();
+  let highlighted = null;
+
+  let gGrid, gX, gY, gBubbles, watermark, xLabel, yLabel, gTrail;
+  let dims = { w: 0, h: 0, iw: 0, ih: 0 };
+
+  function setup() {
+    const g = svg.append("g");
+    gGrid = svg.append("g").attr("class", "grid");
+    watermark = svg.append("text").attr("class", "year-watermark");
+    gX = svg.append("g").attr("class", "axis");
+    gY = svg.append("g").attr("class", "axis");
+    xLabel = svg.append("text").attr("class", "axis-label").attr("text-anchor", "end");
+    yLabel = svg.append("text").attr("class", "axis-label").attr("text-anchor", "end");
+    gTrail = svg.append("path").attr("class", "trail");
+    gBubbles = svg.append("g");
+  }
+
+  function measure() {
+    const stage = document.querySelector(".stage");
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    dims.w = w; dims.h = h;
+    dims.iw = Math.max(10, w - margin.left - margin.right);
+    dims.ih = Math.max(10, h - margin.top - margin.bottom);
+    svg.attr("width", w).attr("height", h);
+
+    x.range([margin.left, margin.left + dims.iw]);
+    y.range([margin.top + dims.ih, margin.top]);
+    const rMax = Math.max(18, Math.min(dims.iw, dims.ih) / 9);
+    r.range([2.5, rMax]);
+  }
+
+  function drawStatic() {
+    // grid + axes
+    const xTicks = [250, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+    gGrid.selectAll(".gx").data([0]).join("g").attr("class", "gx")
+      .call(d3.axisBottom(x).tickValues(xTicks).tickSize(dims.ih).tickFormat(""))
+      .attr("transform", `translate(0,${margin.top})`)
+      .selectAll("line").attr("y2", dims.ih);
+    gGrid.selectAll(".gx").attr("transform", `translate(0,${margin.top})`);
+
+    gX.attr("transform", `translate(0,${margin.top + dims.ih})`)
+      .call(d3.axisBottom(x).tickValues(xTicks).tickFormat(d => {
+        if (d >= 1000) return "$" + (d / 1000) + "k";
+        return "$" + d;
+      }));
+
+    gY.attr("transform", `translate(${margin.left},0)`)
+      .call(d3.axisLeft(y).ticks(7).tickFormat(d => d));
+
+    watermark
+      .attr("x", margin.left + dims.iw / 2)
+      .attr("y", margin.top + dims.ih / 2)
+      .attr("font-size", Math.min(dims.iw, dims.ih) * 0.62);
+
+    xLabel.attr("x", margin.left + dims.iw).attr("y", margin.top + dims.ih + 44)
+      .text("Income per person  ($/year, log scale)");
+    yLabel.attr("transform", `translate(${margin.left - 44},${margin.top + 4}) rotate(-90)`)
+      .attr("x", 0).text("Life expectancy (years) \u2192").style("text-anchor", "end");
+  }
+
+  function update(animate) {
+    const yr = years[yearIdx];
+    let rows = byYear.get(yr).filter(d => !hiddenContinents.has(d.continent));
+    rows = rows.sort((a, b) => b.pop - a.pop); // big bubbles behind
+
+    const dur = (animate && !reduceMotion) ? +speedSel.value : 0;
+
+    const sel = gBubbles.selectAll("circle.bubble")
+      .data(rows, d => d.country);
+
+    sel.exit().transition().duration(dur / 2).attr("r", 0).remove();
+
+    sel.enter().append("circle")
+      .attr("class", "bubble")
+      .attr("cx", d => x(d.gdp))
+      .attr("cy", d => y(d.lifeExp))
+      .attr("fill", d => COLORS[d.continent])
+      .attr("r", 0)
+      .on("mousemove", onHover)
+      .on("mouseleave", onLeave)
+      .on("click", (e, d) => { setHighlight(d.country); })
+      .merge(sel)
+      .classed("dim", d => highlighted && d.country !== highlighted)
+      .transition().duration(dur).ease(d3.easeCubicInOut)
+      .attr("cx", d => x(d.gdp))
+      .attr("cy", d => y(d.lifeExp))
+      .attr("r", d => r(d.pop))
+      .attr("fill", d => COLORS[d.continent]);
+
+    watermark.text(yr);
+    yearReadout.textContent = yr;
+    slider.value = yearIdx;
+    drawTrail();
+  }
+
+  function drawTrail() {
+    if (!highlighted) { gTrail.attr("d", null); return; }
+    const pts = data.filter(d => d.country === highlighted && years.indexOf(d.year) <= yearIdx)
+      .sort((a, b) => a.year - b.year);
+    if (pts.length < 2) { gTrail.attr("d", null); return; }
+    const line = d3.line().x(d => x(d.gdp)).y(d => y(d.lifeExp)).curve(d3.curveCatmullRom);
+    gTrail.attr("d", line(pts)).attr("stroke", COLORS[pts[0].continent]);
+  }
+
+  function onHover(event, d) {
+    tooltip.style("opacity", 1)
+      .style("left", Math.min(event.clientX + 16, window.innerWidth - 200) + "px")
+      .style("top", (event.clientY - 10) + "px")
+      .html(`<h3>${d.country}</h3>
+        <div class="cont" style="color:${COLORS[d.continent]}">${d.continent}</div>
+        <div class="row"><span>Life expectancy</span><span>${d.lifeExp.toFixed(1)} yrs</span></div>
+        <div class="row"><span>Income / person</span><span>$${Math.round(d.gdp).toLocaleString()}</span></div>
+        <div class="row"><span>Population</span><span>${fmtPop(d.pop)}</span></div>`);
+  }
+  function onLeave() { tooltip.style("opacity", 0); }
+
+  function fmtPop(p) {
+    if (p >= 1e9) return (p / 1e9).toFixed(2) + "B";
+    if (p >= 1e6) return (p / 1e6).toFixed(1) + "M";
+    if (p >= 1e3) return (p / 1e3).toFixed(0) + "K";
+    return p;
+  }
+
+  function setHighlight(country) {
+    highlighted = (highlighted === country) ? null : country;
+    searchInput.value = highlighted || "";
+    gBubbles.selectAll("circle.bubble").classed("dim", d => highlighted && d.country !== highlighted);
+    drawTrail();
+  }
+
+  function step() {
+    yearIdx = (yearIdx + 1) % years.length;
+    update(true);
+    if (yearIdx === years.length - 1) { /* reached end; keep looping */ }
+  }
+
+  function play() {
+    playing = true;
+    playIcon.innerHTML = '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>';
+    playBtn.setAttribute("aria-label", "Pause animation");
+    const interval = +speedSel.value + (reduceMotion ? 300 : 60);
+    if (yearIdx === years.length - 1) { yearIdx = 0; update(false); }
+    timer = setInterval(step, interval);
+  }
+  function pause() {
+    playing = false;
+    playIcon.innerHTML = '<path d="M8 5v14l11-7z"/>';
+    playBtn.setAttribute("aria-label", "Play animation");
+    if (timer) clearInterval(timer);
+  }
+  function togglePlay() { playing ? pause() : play(); }
+
+  function buildLegend() {
+    CONTINENTS.forEach(c => {
+      const btn = document.createElement("button");
+      btn.innerHTML = `<span class="dot" style="background:${COLORS[c]}"></span>${c}`;
+      btn.addEventListener("click", () => {
+        if (hiddenContinents.has(c)) { hiddenContinents.delete(c); btn.classList.remove("off"); }
+        else { hiddenContinents.add(c); btn.classList.add("off"); }
+        update(true);
+      });
+      legendEl.appendChild(btn);
+    });
+  }
+
+  function redraw() { measure(); drawStatic(); update(false); }
+
+  function init(parsed) {
+    data = parsed;
+    years = Array.from(new Set(data.map(d => d.year))).sort((a, b) => a - b);
+    byYear = d3.group(data, d => d.year);
+    maxPop = d3.max(data, d => d.pop);
+
+    x.domain([230, d3.max(data, d => d.gdp) * 1.1]);
+    y.domain([Math.floor(d3.min(data, d => d.lifeExp) - 3), Math.ceil(d3.max(data, d => d.lifeExp) + 2)]);
+    r.domain([0, maxPop]);
+
+    slider.max = years.length - 1;
+
+    const names = Array.from(new Set(data.map(d => d.country))).sort();
+    const dl = document.getElementById("country-list");
+    names.forEach(n => { const o = document.createElement("option"); o.value = n; dl.appendChild(o); });
+
+    setup();
+    buildLegend();
+    redraw();
+
+    document.getElementById("loading").style.display = "none";
+
+    playBtn.addEventListener("click", togglePlay);
+    slider.addEventListener("input", () => { pause(); yearIdx = +slider.value; update(true); });
+    speedSel.addEventListener("change", () => { if (playing) { pause(); play(); } });
+    searchInput.addEventListener("change", () => {
+      const v = searchInput.value.trim();
+      const match = names.find(n => n.toLowerCase() === v.toLowerCase());
+      highlighted = match || null;
+      gBubbles.selectAll("circle.bubble").classed("dim", d => highlighted && d.country !== highlighted);
+      drawTrail();
+    });
+    window.addEventListener("resize", redraw);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === " ") { e.preventDefault(); togglePlay(); }
+      else if (e.key === "ArrowRight") { pause(); yearIdx = Math.min(years.length - 1, yearIdx + 1); update(true); }
+      else if (e.key === "ArrowLeft") { pause(); yearIdx = Math.max(0, yearIdx - 1); update(true); }
+    });
+
+    // autoplay a beat after load for immediate life
+    setTimeout(play, 650);
+  }
+
+  function parseRow(d) {
+    return {
+      country: d.country,
+      year: +d.year,
+      pop: +d.pop,
+      continent: d.continent,
+      lifeExp: +d.lifeExp,
+      gdp: +d.gdpPercap
+    };
+  }
+
+  d3.csv("gapminder.csv", parseRow)
+    .then(init)
+    .catch(err => {
+      document.getElementById("loading").innerHTML =
+        "Couldn't load gapminder.csv.<br>Open this page over a web server (it's live on the hosted link).";
+      console.error(err);
+    });
+})();
+</script>
+</body>
+</html>
